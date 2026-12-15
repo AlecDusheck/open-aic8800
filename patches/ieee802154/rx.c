@@ -18,8 +18,6 @@
 #include "tables.h"
 
 #define PRE_ERRORS 6u /* most frequency-bit errors accepted in a preamble symbol */
-/* Decoding a segment stops this many cycles after its capture restarted, so the ring cannot wrap. */
-#define DECODE_BUDGET 28000u
 
 static uint32_t pop(uint32_t x)
 {
@@ -31,7 +29,7 @@ static uint32_t pop(uint32_t x)
 
 uint32_t scan(const uint32_t *b, uint32_t pairs, uint32_t s[4], uint32_t dc);
 
-static uint16_t crc16(const uint8_t *p, uint32_t n)
+uint16_t crc16(const uint8_t *p, uint32_t n)
 {
 	uint16_t c = 0;
 	while (n--) {
@@ -66,7 +64,8 @@ static void lose_frame(void)
 	rx.state = SEARCH;
 }
 
-static void symbol(uint32_t sym, uint32_t errs)
+/* g: grid index of the symbol's last sample. */
+static void symbol(uint32_t sym, uint32_t errs, uint32_t g)
 {
 	rx.errs += errs;
 	switch (rx.state) {
@@ -82,6 +81,7 @@ static void symbol(uint32_t sym, uint32_t errs)
 		if (sym == 0xa) {
 			rx.state = PHR;
 			rx.half = 0;
+			rx.t = g;
 		} else {
 			lose_frame();
 		}
@@ -115,7 +115,7 @@ static void symbol(uint32_t sym, uint32_t errs)
 		{
 			uint16_t c = crc16(psdu, rx.len - 2u);
 			int ok = psdu[rx.len - 2] == (c & 0xff) && psdu[rx.len - 1] == (c >> 8);
-			radio_frame(psdu, rx.len, ok, rx.t, rx.errs);
+			radio_frame(psdu, rx.len, ok, rx.t, g, rx.errs);
 		}
 		rx.state = SEARCH;
 		break;
@@ -140,7 +140,7 @@ static uint32_t polarity(const struct stream *p)
 }
 
 /* The closest symbol to the stream's last 32 frequency bits. */
-static void decide(const struct stream *p)
+static void decide(const struct stream *p, uint32_t g)
 {
 	uint32_t r = p->reg ^ (rx.pol ? ~0u : 0u), m = p->valid & FBITS_MASK;
 	uint32_t best = 0, be = 33;
@@ -151,11 +151,11 @@ static void decide(const struct stream *p)
 			best = k;
 		}
 	}
-	symbol(best, be);
+	symbol(best, be, g);
 }
 
 /* Shift a bit into stream s. Searching, returns 1 when the window is near symbol 0 or its inverse. */
-static int push(uint32_t s, uint32_t bit, uint32_t valid)
+static int push(uint32_t s, uint32_t bit, uint32_t valid, uint32_t g)
 {
 	struct stream *p = &st[s];
 	p->reg = (p->reg >> 1) | (bit << 31);
@@ -164,7 +164,7 @@ static int push(uint32_t s, uint32_t bit, uint32_t valid)
 		return dist(p) <= PRE_ERRORS;
 	if (s == rx.s && ++rx.cnt == 32) {
 		rx.cnt = 0;
-		decide(p);
+		decide(p, g);
 	}
 	return 0;
 }
@@ -195,7 +195,7 @@ static uint32_t turn(const uint32_t *p)
 	return sum;
 }
 
-static void found(uint32_t s, uint32_t pol, uint32_t g)
+static void found(uint32_t s, uint32_t pol)
 {
 	rx.state = PRE;
 	rx.s = s;
@@ -203,7 +203,6 @@ static void found(uint32_t s, uint32_t pol, uint32_t g)
 	rx.cnt = 0;
 	rx.nsym = 1;
 	rx.errs = 0;
-	rx.t = g;
 	aic15d4_mb.counters.preambles++;
 	st[s ^ 1].valid = 0; /* the other phase sits out the frame and refills before searching again */
 	st[s ^ 1].pvalid = 0;
@@ -212,7 +211,7 @@ static void found(uint32_t s, uint32_t pol, uint32_t g)
 /* Stream hs's window, ending at the sample before p, matched a preamble. Follow the phase nearer the chip
  * edges: it turns further per chip. The other phase's window ends one sample earlier or one later (at *p),
  * whichever matches better; it must look like a preamble too. */
-__attribute__((noinline)) static void choose(uint32_t hs, const uint32_t *p, uint32_t g)
+__attribute__((noinline)) static void choose(uint32_t hs, const uint32_t *p)
 {
 	uint32_t ho = hs ^ 1, d1 = dist(&st[ho]), d2 = 32;
 	struct stream late = st[ho];
@@ -225,11 +224,11 @@ __attribute__((noinline)) static void choose(uint32_t hs, const uint32_t *p, uin
 	uint32_t dd = d1 <= d2 ? d1 : d2;
 	int other = dd <= 2 * PRE_ERRORS && turn(have_late ? p : p - 2) > turn(p - 1);
 	if (!other)
-		found(hs, polarity(&st[hs]), g - 1);
+		found(hs, polarity(&st[hs]));
 	else if (d1 <= d2)
-		found(ho, polarity(&st[ho]), g - 2);
+		found(ho, polarity(&st[ho]));
 	else {
-		found(ho, polarity(&late), g);
+		found(ho, polarity(&late));
 		rx.cnt = 31; /* the next sample of ho completes the symbol */
 	}
 }
@@ -254,7 +253,7 @@ static void demod_run(const uint32_t *b, uint32_t n, uint32_t g)
 	uint32_t miss = g - g_next;
 	if (rx.state != SEARCH && miss <= 64) {
 		for (; g_next != g; g_next++) {
-			push(g_next & 1, 0, 0);
+			push(g_next & 1, 0, 0, g_next);
 			st[g_next & 1].pvalid = 0;
 		}
 	} else if (miss) {
@@ -276,7 +275,7 @@ static void demod_run(const uint32_t *b, uint32_t n, uint32_t g)
 				k += got;
 				uint32_t hs = got & 1 ? s : s ^ 1;
 				if (dist(&st[hs]) <= PRE_ERRORS)
-					choose(hs, b + k, g + k);
+					choose(hs, b + k);
 				goto next;
 			}
 		} else if (rx.state != SEARCH && s == rx.s && a->pvalid) {
@@ -290,7 +289,7 @@ static void demod_run(const uint32_t *b, uint32_t n, uint32_t g)
 					cnt = 0;
 					a->reg = reg;
 					a->valid = valid;
-					decide(a);
+					decide(a, g + k);
 					if (rx.state == SEARCH) {
 						k += 2;
 						break;
@@ -305,12 +304,12 @@ static void demod_run(const uint32_t *b, uint32_t n, uint32_t g)
 		}
 		if (k < n) { /* one sample the loops above do not cover */
 			uint32_t x = sample(b[k]);
-			int hit = (a->pvalid || rx.state != SEARCH) && push(s, a->pvalid ? fbit(a->prev, x) : 0, a->pvalid);
+			int hit = (a->pvalid || rx.state != SEARCH) && push(s, a->pvalid ? fbit(a->prev, x) : 0, a->pvalid, g + k);
 			a->prev = x;
 			a->pvalid = 1;
 			k++;
 			if (hit)
-				choose(s, b + k, g + k);
+				choose(s, b + k);
 		}
 next:;
 	}

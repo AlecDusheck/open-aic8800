@@ -5,18 +5,19 @@
 One instruction counts as `cpi` cycles (1 = optimistic; the Cortex-M4 takes 2 for most loads). The capture
 model follows what the chip does: 0x301 starts writing at ring index 0, one sample per cycle; 0x309 keeps it
 writing for CAP_STOP_CYCLES more with bit 31 of the status set; the ring holds the samples once the control
-register is back at 0.
+register is back at 0. Writes to the test tone are recorded with their cycle in `tone`, and stub() replaces a
+firmware function with a bare return and an optional callback.
 """
 import struct
 
 import numpy as np
-from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MODE_THUMB, Uc
+from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MODE_MCLASS, UC_MODE_THUMB, Uc
 from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_SP
 
 LOAD = 0x120000
 RAM = (0x100000, 0x100000)  # 0x100000..0x200000: ring, image, RAM, stack
 RETURN = 0x1F0000
-CAP_CTRL, CAP_STATUS = 0x40342004, 0x40342228
+CAP_CTRL, CAP_STATUS, TONE = 0x40342004, 0x40342228, 0x4034206C
 SYST_CSR, SYST_RVR, SYST_CVR = 0xE000E010, 0xE000E014, 0xE000E018
 RING, RING_WORDS, STOP_CYCLES = 0x100000, 32768, 1305
 
@@ -31,10 +32,12 @@ class Chip:
         self.cap_start = self.stop_at = None
         self.rvr = 0xFFFFFF
         self.cvr_base = 0
-        u = self.u = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
+        self.tone = []  # (cycle, value) of each write to TONE
+        self.on_tone = None  # called with (cycle, value) on each write to TONE
+        u = self.u = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)  # a Cortex-M4
         u.mem_map(*RAM)
         u.mem_write(LOAD, image)
-        for base in (0x40330000, 0x40342000, 0xE000E000):
+        for base in (0x40330000, 0x4033B000, 0x40340000, 0x40342000, 0x40344000, 0xE000E000):
             u.mem_map(base, 0x1000)
         u.hook_add(UC_HOOK_CODE, self._tick)
         u.hook_add(UC_HOOK_MEM_WRITE, self._write, begin=0x40330000, end=0x40342FFF)
@@ -78,6 +81,10 @@ class Chip:
                 self.cap_start = self.stop_at = None
         elif addr == SYST_CVR:
             self.cvr_base = t
+        elif addr == TONE:
+            self.tone.append((t, value))
+            if self.on_tone:
+                self.on_tone(t, value)
 
     def _read(self, u, access, addr, size, value, _):
         t = self._now()
@@ -92,6 +99,15 @@ class Chip:
         elif addr == SYST_CVR:
             v = (self.rvr - (t - self.cvr_base)) % (self.rvr + 1)
             u.mem_write(addr, struct.pack("<I", v))
+
+    def stub(self, addr, fn=None):
+        """Make the Thumb function at addr return at once; fn(chip) runs on each call, before it returns."""
+        self.u.mem_write(addr, b"\x70\x47")  # bx lr
+        if fn:
+            self.u.hook_add(UC_HOOK_CODE, lambda u, a, size, _: fn(self), begin=addr, end=addr)
+
+    def reg(self, n):
+        return self.u.reg_read((UC_ARM_REG_R0, UC_ARM_REG_R1)[n])
 
     def call(self, func, *args, stack=0x1A0000):
         """Call a Thumb function (address with bit 0 set) with up to 4 word arguments."""

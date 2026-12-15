@@ -8,3 +8,9 @@ rf_cmd_done = 0x148547;
  * drain (Thumb function, so odd). The halfword address of the call is data to the patch. */
 main_loop_call = 0x13a2be;
 msg_drain = 0x14cf61;
+
+/* Retune to chan->prim20 MHz: rf_tune(0, chan, 0, 0). About 17,000 instructions; spins on two hardware
+ * semaphores with no timeout. */
+rf_tune = 0x14eef5;
+/* Steps RF_ANA's enables from receive to transmit, with four 2 us waits (a calibration helper). */
+rf_tx_ramp = 0x124e31;

@@ -51,7 +51,7 @@ class ScanDone(Packed):
 
 class Counters(C.LittleEndianStructure):
     _fields_ = [(n, C.c_uint32) for n in
-                "segments overruns late preambles frames fcs_errors filtered acks_owed rx_dropped".split()]
+                "segments overruns late preambles frames fcs_errors filtered acks_owed transmits tx_late rx_dropped".split()]
 
 
 class Mailbox(C.LittleEndianStructure):

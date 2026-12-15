@@ -19,9 +19,7 @@
 #define AIC15D4_RX_SLOTS 8
 
 /* What the radio cannot do yet; the matching request completes with an error status. */
-#define AIC15D4_LACKS_TX 0x01 /* transmit, so also ACKs */
-#define AIC15D4_LACKS_TUNE 0x02 /* tuning: config.channel must be the channel the host tuned */
-#define AIC15D4_LACKS_RSSI 0x04 /* signal levels: RSSI reads 127 and energy scans fail */
+#define AIC15D4_LACKS_ENH_ACK 0x01 /* Enh-ACK: frames of version 2015 that want an ACK get none */
 
 struct aic15d4_counters {
 	uint32_t segments; /* capture segments decoded */
@@ -31,7 +29,9 @@ struct aic15d4_counters {
 	uint32_t frames; /* with a good FCS */
 	uint32_t fcs_errors;
 	uint32_t filtered; /* not addressed to us */
-	uint32_t acks_owed; /* frames that wanted an ACK we could not send */
+	uint32_t acks_owed; /* frames that wanted an ACK the radio cannot send (AIC15D4_LACKS_ENH_ACK) */
+	uint32_t transmits; /* frames and ACKs sent */
+	uint32_t tx_late; /* transmits in which a chip started a whole chip late */
 	uint32_t rx_dropped;
 };
 

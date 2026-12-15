@@ -3,7 +3,8 @@
 /*
  * The 802.15.4 radio of an AIC8800 as the host sees it: records read from and written to
  * /dev/aic8800-15d4, one record per read() or write(). Every record starts with struct aic15d4_hdr;
- * len counts the bytes after it.
+ * len counts the bytes after it. A record holding a frame ends with the frame (psdu cut to len, ack to
+ * ack_len). Fields are in the host's byte order.
  *
  * The radio does what must be timed on the chip: receive with address filtering, clear-channel check
  * before a transmit, waiting for the ACK of a transmitted frame, and acknowledging received frames
@@ -13,6 +14,8 @@
  * Host to radio: AIC15D4_CONFIG, AIC15D4_SRC_MATCH, AIC15D4_TX, AIC15D4_ENERGY_SCAN.
  * Radio to host: AIC15D4_INFO (first read after open), AIC15D4_RX, AIC15D4_TX_DONE,
  * AIC15D4_ENERGY_SCAN_DONE.
+ *
+ * Signal levels are in dBm; AIC15D4_RSSI_UNKNOWN when the radio has not measured one.
  */
 #ifndef AIC15D4_H
 #define AIC15D4_H
@@ -20,6 +23,7 @@
 #include <stdint.h>
 
 #define AIC15D4_PSDU_MAX 127
+#define AIC15D4_RSSI_UNKNOWN 127
 #define AIC15D4_SRC_SHORT_MAX 32
 #define AIC15D4_SRC_EXT_MAX 16
 
@@ -41,7 +45,7 @@ struct aic15d4_hdr {
 } __attribute__((packed));
 
 struct aic15d4_info {
-	uint8_t eui64[8];
+	uint8_t eui64[8]; /* most significant byte first */
 	int8_t rx_sensitivity_dbm;
 	uint8_t reserved[3];
 } __attribute__((packed));
@@ -52,7 +56,7 @@ struct aic15d4_config {
 	uint8_t rx_on;
 	uint8_t promiscuous; /* no address filtering and no ACKs */
 	uint8_t src_match; /* frame pending only for sources in the table; else on every ACK */
-	int8_t tx_power_dbm;
+	int8_t tx_power_dbm; /* the radio sends at one fixed power for now */
 	int8_t cca_threshold_dbm;
 	uint16_t pan_id;
 	uint16_t short_addr;
@@ -64,7 +68,7 @@ struct aic15d4_src_match {
 	uint8_t n_short;
 	uint8_t n_ext;
 	uint16_t short_addr[AIC15D4_SRC_SHORT_MAX];
-	uint8_t ext_addr[AIC15D4_SRC_EXT_MAX][8];
+	uint8_t ext_addr[AIC15D4_SRC_EXT_MAX][8]; /* as sent on air */
 } __attribute__((packed));
 
 #define AIC15D4_TX_CCA 0x01 /* send only if the channel is clear */
