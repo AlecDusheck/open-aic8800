@@ -1,0 +1,17 @@
+# AICSemi AIC8800D80 RF-test firmware (SDIO), as shipped by radxa-pkg/aic8800. Cortex-M4, Thumb-2.
+file = "lmacfw_rf_8800d80_u02.bin"
+url = "https://raw.githubusercontent.com/radxa-pkg/aic8800/d5e11d4b9166d4159ffb4d4baadfcdb07d482e20/src/SDIO/driver_fw/fw/aic8800D80/lmacfw_rf_8800d80_u02.bin"
+sha256 = "4d43d0707ff85b692e81dbc16d916f42f7807237ef02d5e85e3fe08256b84f3e"
+load = 0x120000
+
+# RAM that the image does not cover, the startup code neither copies nor clears, and no literal in the image
+# points into: from the image end (0x161296) to the first referenced global (0x170000).
+free = [0x1612a0, 0x170000]
+
+# The RF-test command dispatcher (0x14823c) branches with `tbh [pc, r2, lsl #1]` on the request's cmd; the
+# halfword table follows the instruction. On entry to a case: r4 = request, r5 = reply, and the case must
+# end by jumping to rf_cmd_done (symbols.ld) with r5 and sp unchanged.
+[tables.rf_cmd]
+kind = "tbh"
+base = 0x14826a
+count = 0x109

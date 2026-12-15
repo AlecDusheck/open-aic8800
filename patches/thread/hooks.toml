@@ -1,0 +1,6 @@
+# RF-test command 23 (RDWR_DRVIBIT) is a no-op read in this firmware; `rdwr_drvibit 1 N` now runs thread_cmd(N).
+[[hook]]
+table = "rf_cmd"
+index = 23
+expect = 0x016e
+target = "rf_cmd23"
