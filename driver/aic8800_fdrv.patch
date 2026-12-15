@@ -1,0 +1,39 @@
+--- a/aic8800_fdrv/Makefile	2026-12-15 02:38:41
++++ b/aic8800_fdrv/Makefile	2026-12-15 02:38:41
+@@ -34,7 +34,8 @@
+ 	sdio_host.o \
+ 	aicwf_txrxif.o \
+ 	aicwf_sdio.o \
+-	aicwf_tcp_ack.o
++	aicwf_tcp_ack.o \
++	aic15d4.o
+ 
+ # Built in, both vendor modules share one namespace: fdrv's own copies of names
+ # the bsp defines too get a prefix, as each module's copy bound first before.
+--- a/aic8800_fdrv/rwnx_main.c	2026-12-15 02:38:41
++++ b/aic8800_fdrv/rwnx_main.c	2026-12-15 02:38:41
+@@ -6051,6 +6051,8 @@
+ extern void *aicwf_prealloc_txq_alloc(size_t size);
+ extern char default_ccode[];
+ 
++#include "aic15d4_fdrv.h"
++
+ int rwnx_cfg80211_init(struct rwnx_plat *rwnx_plat, void **platform_data)
+ {
+ 	struct rwnx_hw *rwnx_hw;
+@@ -6502,6 +6504,7 @@
+ 	aicwf_nl_init();
+ #endif
+ 
++	aic15d4_register(rwnx_hw);
+ 	return 0;
+ 
+ err_add_interface:
+@@ -6534,6 +6537,7 @@
+ 
+ 	RWNX_DBG(RWNX_FN_ENTRY_STR);
+ 
++	aic15d4_unregister();
+ #ifdef AICWF_USB_SUPPORT
+ 	if (rwnx_hw->usbdev->bus_if->state != BUS_DOWN_ST)
+ #else

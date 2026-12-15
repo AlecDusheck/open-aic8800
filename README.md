@@ -9,6 +9,7 @@ Patches for the vendor firmware of the AICSemi AIC8800 Wi-Fi/Bluetooth chip, and
 - `tools/aicpatch.py`: builds a patch against a target.
 - `tools/emu.py`: a Cortex-M4 emulator (Unicorn) with the capture ring and SysTick modelled, for running a patch on the Mac.
 - `include/`: what the host and the radio share. `aic15d4.h` is the record format of `/dev/aic8800-15d4`; `aic15d4_mailbox.h` the mailbox in chip RAM that the driver reads and writes.
+- `driver/`: `/dev/aic8800-15d4` for the vendor's Linux driver.
 - `rcp/`: OpenThread's radio co-processor on `/dev/aic8800-15d4`; `tests/` its end-to-end test against a fake radio.
 - `host/`: tools for the Linux host that runs the chip. `aicmem` reads and writes chip memory, `aicpriv` sends the driver's RF-test commands, `apply.sh` applies a built patch.
 
@@ -50,6 +51,12 @@ python3 tools/prof.py out/ieee802154             # cycles per function on noise
 Taken from the firmware's code and not yet checked on hardware: the transmit ramp and its settling time, the sign of the tone's frequency word, whether the energy register reads true while the capture runs, the tuning routine's hardware semaphores (it waits on them without a timeout) and the microsecond counter behind the vendor's delays. At low SNR the receiver misses frames a hardware radio would decode: at 8 dB with 100 kHz of crystal error the test misses one of its six frames.
 
 The RF-test firmware replaces the Wi-Fi firmware, so Wi-Fi is down while the radio runs.
+
+## The driver (`driver`)
+
+`driver/aic15d4.c` serves `/dev/aic8800-15d4` from the vendor's full driver (`aic8800_fdrv`) when `aic8800_bsp` loaded the RF-test firmware (`testmode=1`). To build it in, copy it with `driver/aic15d4_fdrv.h`, `include/aic15d4.h` and `include/aic15d4_mailbox.h` into `aic8800_fdrv/` and apply `driver/aic8800_fdrv.patch`, which adds it to the Makefile and registers it once the chip is up. The firmware file `aic15d4.aicp` must be where `request_firmware` finds it.
+
+Opening the device applies the patch from the firmware file `aic15d4.aicp` (`live.aicp` from `aicpatch`) unless the chip already runs it, starts RF-test reception, and hooks the radio into the main loop. A kernel thread polls the mailbox's status words every millisecond and turns what the radio did into records; writes go into the mailbox. Any failed chip access ends the session with its error. Closing unhooks the radio. Block reads go 120 bytes at a time: the firmware refuses to send the host a message with more than 128 bytes of parameters. `driver/check.sh <vendor aic8800 dir>` compiles it against Linux 6.18. It has not run on a chip yet.
 
 ## OpenThread (`rcp`)
 
