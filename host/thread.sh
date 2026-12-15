@@ -18,6 +18,7 @@ case $K in
 *) [ "$K" -ge 12 ] && [ "$K" -le 24 ] || { echo "Thread channels are 11..26"; exit 1; }; C=$((K - 11)) ;;
 esac
 
+ip link set "$I" up || exit 1
 ping=$($P rdwr_drvibit 1 0)
 echo "$ping" | grep -q "hex: 54 48 52 31" || { echo "patch not answering: $ping"; exit 1; }
 STATS=$(sym stats); FR=$(sym frames)
