@@ -20,7 +20,11 @@
 #ifndef AIC15D4_H
 #define AIC15D4_H
 
+#ifdef __KERNEL__
+#include <linux/types.h>
+#else
 #include <stdint.h>
+#endif
 
 #define AIC15D4_PSDU_MAX 127
 #define AIC15D4_RSSI_UNKNOWN 127

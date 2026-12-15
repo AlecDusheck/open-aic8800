@@ -12,6 +12,8 @@ image. Writes to OUT_DIR:
     live.seq          aicmem sequence that writes the patch code, then the hook words, into a running chip
     live.expect       "ADDR WORD" for each hook word as the unpatched firmware holds it
     revert.seq        aicmem sequence that puts the hook words back
+    live.aicp         the same for the driver (driver/aic15d4.c), little-endian words: "AICP", the hook count,
+                      {address, unpatched word, patched word} per hook, the code address, its word count, the code
     symbols.txt       "NAME ADDRESS" for the patch's global symbols, for host scripts
     patch.elf, patch.map
 """
@@ -141,6 +143,9 @@ SECTIONS {{
     (a.out / "live.expect").write_text("".join(f"{w:#010x} {old:#010x}\n" for w, (old, _) in sorted(words.items())))
     glob = sorted((v, k) for k, v in syms.items() if lo <= v < hi and not k.startswith("$") and "." not in k)
     (a.out / "symbols.txt").write_text("".join(f"{k} {v:#010x}\n" for v, k in glob))
+    live = struct.pack("<4sI", b"AICP", len(words))
+    live += b"".join(struct.pack("<III", w, old, new) for w, (old, new) in sorted(words.items()))
+    (a.out / "live.aicp").write_bytes(live + struct.pack("<II", start, len(blob) // 4) + blob)
     (a.out / "revert.seq").write_text("".join(f"w {w:#010x} {old:#010x}\n" for w, (old, _) in sorted(words.items())))
     print(f"patch code {start:#x}..{start + len(blob):#x} ({len(blob)} bytes), {len(hooks)} hook(s); {a.out / name}")
 

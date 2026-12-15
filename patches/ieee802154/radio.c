@@ -43,9 +43,14 @@ void rf_tx_ramp(void);
 extern uint16_t main_loop_call[2];
 void radio_idle(void);
 
+#define RX_SENSITIVITY_DBM (-85) /* not measured: the least 802.15.4 allows at 2.4 GHz */
+
 struct aic15d4_mailbox aic15d4_mb = {
-	.magic = AIC15D4_MAILBOX_MAGIC,
-	.lacks = AIC15D4_LACKS_ENH_ACK,
+	.st = {
+		.magic = AIC15D4_MAILBOX_MAGIC,
+		.lacks = AIC15D4_LACKS_ENH_ACK,
+		.rx_sensitivity_dbm = RX_SENSITIVITY_DBM,
+	},
 };
 #define mb aic15d4_mb
 
@@ -467,11 +472,11 @@ void radio_frame(const uint8_t *psdu, uint32_t len, int fcs_ok, uint32_t g, uint
 	} else if (ack == 2) {
 		mb.counters.acks_owed++;
 	}
-	if (mb.rx_head - mb.rx_tail >= AIC15D4_RX_SLOTS) {
+	if (mb.st.rx_head - mb.rx_tail >= AIC15D4_RX_SLOTS) {
 		mb.counters.rx_dropped++;
 		return;
 	}
-	struct aic15d4_rx *r = &mb.rx[mb.rx_head % AIC15D4_RX_SLOTS];
+	struct aic15d4_rx *r = &mb.rx[mb.st.rx_head % AIC15D4_RX_SLOTS];
 	uint32_t hi = grid_hi - (g > grid_g); /* g from before the last wrap */
 	r->timestamp_us = ((uint64_t)hi << 32 | g) >> 2;
 	r->channel = cfg.channel;
@@ -482,7 +487,7 @@ void radio_frame(const uint8_t *psdu, uint32_t len, int fcs_ok, uint32_t g, uint
 	for (uint32_t i = 0; i < len; i++)
 		r->psdu[i] = psdu[i];
 	__asm__ volatile("dmb" ::: "memory");
-	mb.rx_head++;
+	mb.st.rx_head++;
 }
 
 /* The host's transmit: send it, then wait for its ACK if it asks. Receives meanwhile, so the ACK can be
@@ -531,7 +536,7 @@ static void tx_request(void)
 /* Requests from the host: each is applied once, when its sequence number moves. */
 static void requests(void)
 {
-	if (mb.config_seq != mb.config_ack) {
+	if (mb.config_seq != mb.st.config_ack) {
 		uint32_t was = cfg.channel;
 		cfg = mb.config;
 		if (cfg.channel != was)
@@ -540,17 +545,17 @@ static void requests(void)
 			radio_on();
 		else if (!cfg.rx_on && cap.on)
 			radio_off();
-		mb.config_ack = mb.config_seq;
+		mb.st.config_ack = mb.config_seq;
 	}
-	if (mb.src_match_seq != mb.src_match_ack) {
+	if (mb.src_match_seq != mb.st.src_match_ack) {
 		srcm = mb.src_match;
-		mb.src_match_ack = mb.src_match_seq;
+		mb.st.src_match_ack = mb.src_match_seq;
 	}
-	if (mb.tx_seq != mb.tx_done_seq) {
+	if (mb.tx_seq != mb.st.tx_done_seq) {
 		tx_request();
-		mb.tx_done_seq = mb.tx_seq;
+		mb.st.tx_done_seq = mb.tx_seq;
 	}
-	if (mb.scan_seq != mb.scan_done_seq && !scan.on) {
+	if (mb.scan_seq != mb.st.scan_done_seq && !scan.on) {
 		tune(mb.scan.channel);
 		if (cap.on)
 			cap_drop(); /* no frames from the scanned channel */
@@ -577,7 +582,7 @@ static void scan_step(void)
 	scan.on = 0;
 	tune(cfg.channel);
 	mb.scan_done.max_rssi_dbm = scan.max;
-	mb.scan_done_seq = mb.scan_seq;
+	mb.st.scan_done_seq = mb.scan_seq;
 }
 
 void radio_idle(void)

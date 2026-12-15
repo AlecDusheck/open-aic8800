@@ -54,20 +54,38 @@ class Counters(C.LittleEndianStructure):
                 "segments overruns late preambles frames fcs_errors filtered acks_owed transmits tx_late rx_dropped".split()]
 
 
+def words(*fields):
+    """The fields, each padded to whole words (AIC15D4_WORDS)."""
+    out = []
+    for n, t in fields:
+        out.append((n, t))
+        if C.sizeof(t) % 4:
+            out.append((f"_pad{n}", C.c_uint8 * (-C.sizeof(t) % 4)))
+    return out
+
+
+class Status(C.LittleEndianStructure):
+    _fields_ = [("magic", C.c_uint32), ("lacks", C.c_uint32), ("rx_sensitivity_dbm", C.c_int32),
+                ("config_ack", C.c_uint32), ("src_match_ack", C.c_uint32), ("tx_done_seq", C.c_uint32),
+                ("scan_done_seq", C.c_uint32), ("rx_head", C.c_uint32)]
+
+
 class Mailbox(C.LittleEndianStructure):
-    _fields_ = [("magic", C.c_uint32), ("lacks", C.c_uint32),
-                ("config_seq", C.c_uint32), ("config_ack", C.c_uint32), ("config", Config),
-                ("src_match_seq", C.c_uint32), ("src_match_ack", C.c_uint32), ("src_match", SrcMatch),
-                ("tx_seq", C.c_uint32), ("tx_done_seq", C.c_uint32), ("tx", Tx), ("tx_done", TxDone),
-                ("scan_seq", C.c_uint32), ("scan_done_seq", C.c_uint32), ("scan", Scan), ("scan_done", ScanDone),
-                ("rx_head", C.c_uint32), ("rx_tail", C.c_uint32), ("rx", Rx * RX_SLOTS),
+    _anonymous_ = ("st",)
+    _fields_ = [("st", Status),
+                ("config_seq", C.c_uint32), ("src_match_seq", C.c_uint32), ("tx_seq", C.c_uint32),
+                ("scan_seq", C.c_uint32), ("rx_tail", C.c_uint32),
+                *words(("config", Config), ("src_match", SrcMatch), ("tx", Tx), ("tx_done", TxDone),
+                       ("scan", Scan), ("scan_done", ScanDone), ("rx", Rx * RX_SLOTS)),
                 ("counters", Counters)]
 
 
 def check(cc="clang", target="--target=thumbv7em-none-eabi"):
     """Fail unless every Mailbox field sits where the C header puts it on the chip."""
     asserts = [f"_Static_assert(offsetof(struct aic15d4_mailbox, {n}) == {getattr(Mailbox, n).offset}, \"{n}\");"
-               for n, _ in Mailbox._fields_]
+               for n, _ in Mailbox._fields_ if not n.startswith("_")]
+    asserts += [f"_Static_assert(offsetof(struct aic15d4_mailbox, st.{n}) == {Status.__dict__[n].offset}, \"{n}\");"
+                for n, _ in Status._fields_]
     asserts.append(f"_Static_assert(sizeof(struct aic15d4_mailbox) == {C.sizeof(Mailbox)}, \"size\");")
     src = '#include <stddef.h>\n#include "aic15d4_mailbox.h"\n' + "\n".join(asserts) + "\n"
     with tempfile.TemporaryDirectory() as d:
