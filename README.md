@@ -39,9 +39,12 @@ On the host, with the RF-test firmware loaded, the driver up as `wlan0`, `aicmem
 ```sh
 sh apply.sh /tmp/thread
 sh thread.sh 15 25 /tmp/thread   # Thread channel 15, 25 receive commands
+sh scan.sh 100                   # channels 11 to 26, 100 receive commands each
 ```
 
 `thread.sh` prints each frame (time, length, CRC, polarity, symbol errors, PSDU) and the receiver's counters: `overruns` and `late` count segments whose decoding fell behind the capture.
+
+The receiver has no channel filter: any offset of a whole number of MHz decodes as if centred, so it hears a transmitter on every channel within the radio's 20 MHz passband (about two channels either side). The polarity of a frame tells odd from even channel distance.
 
 The RF-test firmware replaces the Wi-Fi firmware, so Wi-Fi is down while the receiver runs.
 
