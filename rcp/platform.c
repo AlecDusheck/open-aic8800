@@ -6,6 +6,7 @@
  */
 #include <errno.h>
 #include <poll.h>
+#include <stdio.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -40,6 +41,12 @@ void die(const char *aFormat, ...)
 
 	va_start(args, aFormat);
 	vsyslog(LOG_ERR, aFormat, args);
+	va_end(args);
+	/* Also to stderr, for a run by hand; under ot-daemon that is the radio link, which ends here anyway. */
+	va_start(args, aFormat);
+	fputs("ot-aic8800-rcp: ", stderr);
+	vfprintf(stderr, aFormat, args);
+	fputc('\n', stderr);
 	va_end(args);
 	exit(EXIT_FAILURE);
 }
