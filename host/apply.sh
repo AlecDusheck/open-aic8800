@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) 2026, Alec Dusheck
 # Apply a built patch to the running chip with /tmp/aicmem. $1 = the patch's output directory on the unit
 # (live.expect, live.seq), $2 = interface (default wlan0). Checks every hook word against the unpatched firmware first,
 # writes the code, reads it all back, and writes the hook words last.

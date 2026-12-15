@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) 2026, Alec Dusheck
 """Build a patch against a vendor firmware image.
 
     aicpatch.py TARGET_DIR PATCH_DIR --fw FIRMWARE.bin -o OUT_DIR

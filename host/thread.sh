@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) 2026, Alec Dusheck
 # Receive 802.15.4 frames on Thread channel $1 with patches/thread applied (host/apply.sh).
 #   thread.sh CHANNEL [RUNS] [DIR]
 # RUNS receive commands of cfg.segments capture segments each (about 0.2 s); DIR holds the build's

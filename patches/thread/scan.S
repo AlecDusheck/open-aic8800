@@ -1,3 +1,5 @@
+@ SPDX-License-Identifier: GPL-2.0-only
+@ Copyright (c) 2026, Alec Dusheck
 @ uint32_t scan(const uint32_t *b, uint32_t pairs, uint32_t s[4], uint32_t dc)
 @ The preamble search's inner loop. s = {prev_a, reg_a, prev_b, reg_b}: the two sample phases, a first in each
 @ pair. Each sample (DC removed with SSUB16) gives a frequency bit (sign of SMUSDX against the phase's previous

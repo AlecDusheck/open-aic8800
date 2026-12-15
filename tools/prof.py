@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) 2026, Alec Dusheck
 """Profile the thread patch in the emulator on noise: segment stop times and the hottest instructions."""
 import struct, sys, collections
 import numpy as np

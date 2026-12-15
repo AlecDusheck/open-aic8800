@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Copyright (c) 2026, Alec Dusheck */
 /* 802.15.4 (Thread) receiver for the RF-test firmware, run by `rdwr_drvibit 1 N`:
  *   N = 0: reply "THR1", then the addresses of cfg, stats and frames. stats.frames counts the frames
  *          written so far; frame i is frames[i % FRAMES].

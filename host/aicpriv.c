@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Copyright (c) 2026, Alec Dusheck */
 /* Send one AIC8800 private command (SIOCDEVPRIVATE+1) and print the reply. */
 #include <stdio.h>
 #include <string.h>

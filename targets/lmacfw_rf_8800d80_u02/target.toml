@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) 2026, Alec Dusheck
 # AICSemi AIC8800D80 RF-test firmware (SDIO), as shipped by radxa-pkg/aic8800. Cortex-M4, Thumb-2.
 file = "lmacfw_rf_8800d80_u02.bin"
 url = "https://raw.githubusercontent.com/radxa-pkg/aic8800/d5e11d4b9166d4159ffb4d4baadfcdb07d482e20/src/SDIO/driver_fw/fw/aic8800D80/lmacfw_rf_8800d80_u02.bin"

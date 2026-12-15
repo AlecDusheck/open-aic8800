@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) 2026, Alec Dusheck
 """IEEE 802.15.4 2.4 GHz O-QPSK PHY model: frames to baseband as the AIC8800 capture ring holds it.
 
 The receiver in patches/thread sees the signal as MSK: during each chip interval the phase turns +pi/2 or

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) 2026, Alec Dusheck
 """Receive modelled 802.15.4 frames with the built thread patch in the emulator.
 
     test_thread.py OUT_DIR [--cpi 1.0] [--snr-db 20] [--cfo-khz 30] [--phase 0]

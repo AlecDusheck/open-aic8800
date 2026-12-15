@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) 2026, Alec Dusheck
 """Run patch code from a patched firmware image in Unicorn, with the capture ring and SysTick modelled.
 
 One instruction counts as `cpi` cycles (1 = optimistic; the Cortex-M4 takes 2 for most loads). The capture

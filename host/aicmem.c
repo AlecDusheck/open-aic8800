@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Copyright (c) 2026, Alec Dusheck */
 /* Chip memory over the lab ioctl (SIOCDEVPRIVATE+2).
  *   aicmem IFACE r ADDR COUNT [FILE]  read COUNT words; hex to stdout, or raw little-endian to FILE
  *   aicmem IFACE w ADDR WORD...       write words from ADDR on

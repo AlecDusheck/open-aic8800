@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Copyright (c) 2026, Alec Dusheck */
 /* What patch code may rely on in this firmware: the RF-test request and the radio blocks it drives. */
 #pragma once
 #include <stdint.h>

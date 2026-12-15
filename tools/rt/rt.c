@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Copyright (c) 2026, Alec Dusheck */
 /* What the compiler may call even with -ffreestanding: linked into every patch. */
 #include <stddef.h>
 
