@@ -9,6 +9,7 @@ Patches for the vendor firmware of the AICSemi AIC8800 Wi-Fi/Bluetooth chip, and
 - `tools/aicpatch.py`: builds a patch against a target.
 - `tools/emu.py`: a Cortex-M4 emulator (Unicorn) with the capture ring and SysTick modelled, for running a patch on the Mac.
 - `include/`: what the host and the radio share. `aic15d4.h` is the record format of `/dev/aic8800-15d4`; `aic15d4_mailbox.h` the mailbox in chip RAM that the driver reads and writes.
+- `rcp/`: OpenThread's radio co-processor on `/dev/aic8800-15d4`; `tests/` its end-to-end test against a fake radio.
 - `host/`: tools for the Linux host that runs the chip. `aicmem` reads and writes chip memory, `aicpriv` sends the driver's RF-test commands, `apply.sh` applies a built patch.
 
 ## Build a patch
@@ -24,25 +25,42 @@ python3 tools/aicpatch.py targets/lmacfw_rf_8800d80_u02 patches/ieee802154 --fw 
 
 ## The 802.15.4 radio (`patches/ieee802154`)
 
-An IEEE 802.15.4 2.4 GHz radio for the RF-test firmware (`lmacfw_rf_8800d80_u02.bin`). The chip's capture block records the receive path at 160 MS/s into a 32768-word ring. The radio captures in segments, keeps two samples per chip, and demodulates O-QPSK as MSK while the next segment captures. It runs from the firmware's main loop and talks to the host through a mailbox in chip RAM (`include/aic15d4_mailbox.h`): the host writes the configuration and the source match table, and reads received frames from a ring. Frames are filtered by PAN and address as 802.15.4-2015 says, and data requests are matched against the source table for the frame-pending bit.
+An IEEE 802.15.4 2.4 GHz radio for the RF-test firmware (`lmacfw_rf_8800d80_u02.bin`). It runs from the firmware's main loop and talks to the host through a mailbox in chip RAM (`include/aic15d4_mailbox.h`): the host writes the configuration, the source match table, transmits and energy scans, and reads received frames from a ring and the results of its requests.
 
-RF-test command 23 (`rdwr_drvibit 1 N`), which the vendor firmware treats as a read with no effect, controls it: `N = 0` replies `RAD1` and the mailbox address, `N = 1` starts it from the main loop, `N = 2` stops it. To start it, the patch points the main loop's call to the message-queue drain at its own `radio_idle`, which drains the queue and then runs the radio; it checks that call first and refuses when it is not there.
+- Receive: the chip's capture block records the receive path at 160 MS/s into a 32768-word ring. The radio captures in segments, keeps two samples per chip and demodulates O-QPSK as MSK while the next segment captures. Frames are filtered by PAN and address as 802.15.4-2015 says. Each frame carries the time its SFD ended (0.25 µs resolution on the radio's clock) and its RSSI, the highest reading of the receiver's energy register across the frame.
+- Tuning: the radio tunes the synthesizer itself, 2 MHz above the Thread channel so the signal sits away from the receiver's DC.
+- Transmit: the radio frequency-modulates the RF-test tone. O-QPSK with half-sine chips is MSK, so each chip interval is a tone 500 kHz above or below the channel centre. An assembly loop (`modulate.S`) writes the tone's frequency word once per chip and corrects the phase from SysTick, so a late write is put right on the next chip.
+- ACKs: a received frame that requests one gets an Imm-ACK 192 µs after it ends, with frame pending for data requests from sources in the table (or every source with source matching off). Frames of version 2015, which want an Enh-ACK, are counted in `acks_owed` instead; the mailbox's `lacks` word says so.
+- The host's transmit: an optional clear-channel check against the energy threshold, then the frame, then a wait of `macAckWaitDuration` for its ACK.
+- Energy scan: the highest energy reading on a channel for the given milliseconds, with reception paused, then back to the configured channel.
 
-The mailbox's `lacks` word says what is still missing: transmit (so also ACKs), tuning (the host tunes with `set_rx`) and signal levels.
+RF-test command 23 (`rdwr_drvibit 1 N`), which the vendor firmware treats as a read with no effect, controls it: `N = 0` replies `RAD1` and the mailbox address, `N = 1` starts it from the main loop, `N = 2` stops it. To start it, the patch points the main loop's call to the message-queue drain at its own `radio_idle`, which drains the queue and then runs the radio; it checks that call first and refuses when it is not there. It also refuses until `set_rx` has started reception, which tuning relies on.
 
-Test it in the emulator against modelled frames with different addresses:
+Test it in the emulator, which runs the patched firmware with the radio's registers modelled (`tools/radio_emu.py`):
 
 ```sh
-python3 tools/test_radio.py out/ieee802154                    # Thread channel 2 MHz below the tuned centre
-python3 tools/test_radio.py out/ieee802154 --snr-db 8 --cpi 1.5 --offset-mhz 3 --busy 8000
-python3 tools/prof.py out/ieee802154                          # cycles per function on noise
+python3 tools/test_radio.py out/ieee802154       # modelled frames: filtering, timestamps, RSSI, ACK waveform and timing
+python3 tools/test_radio.py out/ieee802154 --snr-db 8 --cfo-khz -100 --cpi 1.5 --busy 8000
+python3 tools/test_tx.py out/ieee802154          # transmit, ACK wait, busy channel, energy scan
+python3 tools/prof.py out/ieee802154             # cycles per function on noise
 ```
 
-`--cpi` sets emulated cycles per instruction, `--offset-mhz` the Thread centre against the tuned one, `--cfo-khz` the crystal error, `--busy` the cycles of other firmware work per main-loop pass.
+`--cpi` sets emulated cycles per instruction, `--cfo-khz` the crystal error, `--busy` the cycles of other firmware work per main-loop pass. The transmitted waveform is compared with the O-QPSK model at the chip instants. EVM (802.15.4 allows 35%) is 3.6% at one cycle per instruction, 8.4% at 1.5 and 34% at 2.0.
 
-The radio tunes to a Wi-Fi channel a whole number of MHz from the Thread channel: 2 MHz above it for channels 12 to 24, channel 1 for 11, 13 for 25 and 14 for 26. It has no channel filter, so it hears a transmitter on neighbouring channels too: on hardware one nearby device decoded cleanly on channels 18 to 26.
+Taken from the firmware's code and not yet checked on hardware: the transmit ramp and its settling time, the sign of the tone's frequency word, whether the energy register reads true while the capture runs, the tuning routine's hardware semaphores (it waits on them without a timeout) and the microsecond counter behind the vendor's delays. At low SNR the receiver misses frames a hardware radio would decode: at 8 dB with 100 kHz of crystal error the test misses one of its six frames.
 
 The RF-test firmware replaces the Wi-Fi firmware, so Wi-Fi is down while the radio runs.
+
+## OpenThread (`rcp`)
+
+`ot-aic8800-rcp` is OpenThread's radio co-processor app on our platform, for the posix host stack: `ot-daemon` or `ot-cli` with `spinel+hdlc+forkpty://ot-aic8800-rcp?forkpty-arg=/dev/aic8800-15d4`. It reads and writes the records of `include/aic15d4.h`. OpenThread does retries, CSMA-CA backoff and frame security; the radio does what must be timed on the chip.
+
+```sh
+cmake -S rcp -B ../rcp-build -G Ninja && ninja -C ../rcp-build
+python3 tests/rcp_attach.py ../rcp-build        # Linux: attaches through tests/fake_radio.c, becomes a router, pings
+```
+
+The build fetches OpenThread at a pinned commit. The test needs `SOCK_SEQPACKET` Unix sockets, which macOS lacks. Still missing: the radio's clock in received frames (the RCP stamps them on arrival), an RSSI reading outside energy scans, Enh-ACKs and CSL.
 
 ## Licence
 

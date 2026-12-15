@@ -12,12 +12,15 @@
       forAll = f: lib.genAttrs [ "aarch64-darwin" "x86_64-linux" ] (system: f nixpkgs.legacyPackages.${system});
     in
     {
-      # clang and ld.lld for the chip's Cortex-M4; Python for aicpatch, the emulator and the PHY model.
+      # clang and ld.lld for the chip's Cortex-M4; Python for aicpatch, the emulator and the PHY model;
+      # CMake and Ninja for the OpenThread RCP and its tests (built with the host's C compiler).
       devShells = forAll (pkgs: {
         default = pkgs.mkShellNoCC {
           packages = [
             pkgs.llvmPackages.clang-unwrapped
             pkgs.lld
+            pkgs.cmake
+            pkgs.ninja
             (pkgs.python3.withPackages (p: [
               p.capstone
               p.numpy
