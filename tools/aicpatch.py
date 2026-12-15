@@ -84,7 +84,7 @@ def main():
     objs = []
     for src in [*sorted(a.patch.glob("*.[cS]")), Path(__file__).parent / "rt" / "rt.c"]:
         o = a.out / (src.name + ".o")
-        run([CC, *CFLAGS, f"-mcpu={t.get('cpu', 'cortex-m4')}", "-I", a.target, "-I", a.patch, "-c", src, "-o", o])
+        run([CC, *CFLAGS, f"-mcpu={t.get('cpu', 'cortex-m4')}", "-I", a.target, "-I", a.patch, "-I", Path(__file__).parent.parent / "include", "-c", src, "-o", o])
         objs.append(o)
     ld = a.out / "link.ld"
     ld.write_text(f"""MEMORY {{ PATCH (rwx) : ORIGIN = {lo:#x}, LENGTH = {hi - lo:#x} }}

@@ -2,7 +2,7 @@
 # Copyright (c) 2026, Alec Dusheck
 """IEEE 802.15.4 2.4 GHz O-QPSK PHY model: frames to baseband as the AIC8800 capture ring holds it.
 
-The receiver in patches/thread sees the signal as MSK: during each chip interval the phase turns +pi/2 or
+The receiver in patches/ieee802154 sees the signal as MSK: during each chip interval the phase turns +pi/2 or
 -pi/2, and the sign of the phase change across one chip is a "frequency bit". symbol_fbits() gives the
 frequency bits of each symbol's 32 chips; gen_tables.py writes them into the patch.
 """

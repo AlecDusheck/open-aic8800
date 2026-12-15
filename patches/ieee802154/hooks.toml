@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (c) 2026, Alec Dusheck
-# RF-test command 23 (RDWR_DRVIBIT) is a no-op read in this firmware; `rdwr_drvibit 1 N` now runs thread_cmd(N).
+# RF-test command 23 (RDWR_DRVIBIT) is a no-op read in this firmware; `rdwr_drvibit 1 N` now runs radio_cmd(N).
 [[hook]]
 table = "rf_cmd"
 index = 23

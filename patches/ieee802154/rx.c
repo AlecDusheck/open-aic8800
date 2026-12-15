@@ -1,15 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Copyright (c) 2026, Alec Dusheck */
-/* 802.15.4 (Thread) receiver for the RF-test firmware, run by `rdwr_drvibit 1 N`:
- *   N = 0: reply "THR1", then the addresses of cfg, stats and frames. stats.frames counts the frames
- *          written so far; frame i is frames[i % FRAMES].
- *   N = 1: receive for cfg.segments capture segments, then reply with stats.frames, stats.crc_ok,
- *          stats.preambles, stats.overruns.
+/* The 802.15.4 receiver: demodulates captured samples and hands each frame to radio_frame().
+
  *
- * The capture ring can only be read while no capture runs, so the receiver captures in segments: let the
- * capture run, stop it (the hardware keeps writing for CAP_STOP_CYCLES), copy two samples per chip on a
- * fixed 40-cycle grid, restart at once, then demodulate the copy while the next segment captures. Signal is
- * lost only while copying; those samples become erasures, so the chip timing holds across segments.
+ * Samples come two per chip on a fixed 40-cycle grid, numbered by grid index; a jump in the index is a
+ * break, and short breaks inside a frame become erasures so the chip count holds.
  *
  * The radio tunes to a Wi-Fi channel a whole number of MHz from the Thread channel (2 MHz above it for
  * channels 12..24). Across one chip (80 cycles) such an offset turns the phase a whole number of half turns,
@@ -19,34 +14,12 @@
  * is followed on the one nearer the chip edges. */
 #include <arm_acle.h>
 
-#include "firmware.h"
+#include "radio.h"
 #include "tables.h"
 
-#define STRIDE 40u
-#define MAX_SAMPLES (CAP_WORDS / STRIDE + 1)
-#define FRAMES 16
 #define PRE_ERRORS 6u /* most frequency-bit errors accepted in a preamble symbol */
 /* Decoding a segment stops this many cycles after its capture restarted, so the ring cannot wrap. */
 #define DECODE_BUDGET 28000u
-
-struct cfg {
-	uint32_t seg_cycles; /* capture time per segment, before the stop */
-	uint32_t segments; /* segments per command */
-	uint32_t phase; /* sample grid offset, 0..39 */
-};
-struct stats {
-	uint32_t segments, samples, overruns, preambles, sfds, frames, crc_ok, max_decode, late;
-};
-struct frame {
-	uint32_t time; /* grid index (0.25 us units) where the preamble was found */
-	uint8_t len, crc_ok, polarity, errors;
-	uint8_t psdu[128];
-};
-
-struct cfg cfg = { 5600, 4000, 0 };
-struct stats stats;
-struct frame frames[FRAMES] __attribute__((section(".noinit")));
-static uint32_t buf[MAX_SAMPLES] __attribute__((section(".noinit")));
 
 static uint32_t pop(uint32_t x)
 {
@@ -69,16 +42,6 @@ static uint16_t crc16(const uint8_t *p, uint32_t n)
 	return c;
 }
 
-/* SysTick runs free from 0xffffff down; now() extends it to 32 bits (call at least every 100 ms). */
-static uint32_t systick_last, systick_acc;
-static uint32_t now(void)
-{
-	uint32_t v = SYST_CVR;
-	systick_acc += (systick_last - v) & 0xffffffu;
-	systick_last = v;
-	return systick_acc;
-}
-
 /* Frequency bits of one grid phase (every second sample). Samples stay packed as the ring holds them:
  * signed halfwords I*16 (high) and Q*16 (low), DC removed. */
 struct stream {
@@ -90,8 +53,9 @@ static struct stream st[2];
 
 enum { SEARCH, PRE, SFD2, PHR, DATA };
 static struct {
-	uint32_t state, s, pol, cnt, nsym, half, nib, pos, errs, t;
+	uint32_t state, s, pol, cnt, nsym, half, nib, len, pos, errs, t;
 } rx;
+static uint8_t psdu[AIC15D4_PSDU_MAX];
 static uint32_t g_next; /* grid index of the next sample */
 static const uint32_t *seg_b; /* the segment being decoded */
 static uint32_t seg_n;
@@ -104,7 +68,6 @@ static void lose_frame(void)
 
 static void symbol(uint32_t sym, uint32_t errs)
 {
-	struct frame *f = &frames[stats.frames % FRAMES];
 	rx.errs += errs;
 	switch (rx.state) {
 	case PRE:
@@ -119,7 +82,6 @@ static void symbol(uint32_t sym, uint32_t errs)
 		if (sym == 0xa) {
 			rx.state = PHR;
 			rx.half = 0;
-			stats.sfds++;
 		} else {
 			lose_frame();
 		}
@@ -130,8 +92,8 @@ static void symbol(uint32_t sym, uint32_t errs)
 			rx.half = 1;
 			break;
 		}
-		f->len = (uint8_t)(((sym << 4) | rx.nib) & 0x7f);
-		if (f->len < 5) {
+		rx.len = ((sym << 4) | rx.nib) & 0x7f;
+		if (rx.len < 5) {
 			lose_frame();
 			break;
 		}
@@ -147,18 +109,14 @@ static void symbol(uint32_t sym, uint32_t errs)
 			break;
 		}
 		rx.half = 0;
-		f->psdu[rx.pos++] = (uint8_t)((sym << 4) | rx.nib);
-		if (rx.pos < f->len)
+		psdu[rx.pos++] = (uint8_t)((sym << 4) | rx.nib);
+		if (rx.pos < rx.len)
 			break;
 		{
-			uint16_t c = crc16(f->psdu, f->len - 2u);
-			f->crc_ok = f->psdu[f->len - 2] == (c & 0xff) && f->psdu[f->len - 1] == (c >> 8);
+			uint16_t c = crc16(psdu, rx.len - 2u);
+			int ok = psdu[rx.len - 2] == (c & 0xff) && psdu[rx.len - 1] == (c >> 8);
+			radio_frame(psdu, rx.len, ok, rx.t, rx.errs);
 		}
-		f->time = rx.t;
-		f->polarity = (uint8_t)rx.pol;
-		f->errors = (uint8_t)(rx.errs > 255 ? 255 : rx.errs);
-		stats.frames++;
-		stats.crc_ok += f->crc_ok;
 		rx.state = SEARCH;
 		break;
 	}
@@ -246,7 +204,7 @@ static void found(uint32_t s, uint32_t pol, uint32_t g)
 	rx.nsym = 1;
 	rx.errs = 0;
 	rx.t = g;
-	stats.preambles++;
+	aic15d4_mb.counters.preambles++;
 	st[s ^ 1].valid = 0; /* the other phase sits out the frame and refills before searching again */
 	st[s ^ 1].pvalid = 0;
 }
@@ -361,13 +319,13 @@ next:;
 
 /* Demodulate a segment in runs of 64 samples, giving up on the rest once the capture that restarted at
  * cycle t has run DECODE_BUDGET cycles. */
-static void demod(const uint32_t *b, uint32_t n, uint32_t g, uint32_t t)
+void demod(const uint32_t *b, uint32_t n, uint32_t g, uint32_t t)
 {
 	seg_b = b;
 	seg_n = n;
 	for (uint32_t k = 0; k < n; k += 64) {
 		if (now() - t > DECODE_BUDGET) {
-			stats.late++;
+			aic15d4_mb.counters.late++;
 			lose_frame();
 			break;
 		}
@@ -376,110 +334,10 @@ static void demod(const uint32_t *b, uint32_t n, uint32_t g, uint32_t t)
 	dc = mean(b, n);
 }
 
-/* Copy every STRIDE-th ring word from index i0 up to end. */
-static uint32_t copy(uint32_t i0, uint32_t end)
+/* Forget any frame in progress and the bits before a break in the samples. */
+void rx_reset(void)
 {
-	const uint32_t *p = (const uint32_t *)CAP_RING + i0, *e = (const uint32_t *)CAP_RING + end;
-	uint32_t *o = buf;
-	__asm__ volatile("" ::: "memory"); /* the ring is readable only from here on */
-	for (; p + 7 * STRIDE < e; p += 8 * STRIDE, o += 8) {
-		o[0] = p[0];
-		o[1] = p[STRIDE];
-		o[2] = p[2 * STRIDE];
-		o[3] = p[3 * STRIDE];
-		o[4] = p[4 * STRIDE];
-		o[5] = p[5 * STRIDE];
-		o[6] = p[6 * STRIDE];
-		o[7] = p[7 * STRIDE];
-	}
-	for (; p < e; p += STRIDE)
-		*o++ = *p;
-	return (uint32_t)(o - buf);
-}
-
-static void stop(void)
-{
-	CAP_CTRL = 0x309;
-	while (CAP_STATUS & 0x80000000u)
-		;
-}
-
-static void rx_run(void)
-{
-	uint32_t mode = CAP_MODE;
-	SYST_RVR = 0xffffff;
-	SYST_CVR = 0;
-	SYST_CSR = 5;
-	systick_last = SYST_CVR;
-	CAP_CLK = 0x10000002;
-	CAP_MODE = (mode & ~0xffu) | (mode & 0x70u);
-	CAP_NODE = 0x44f10010;
 	lose_frame();
 	st[0].pvalid = st[1].pvalid = 0;
 	st[0].valid = st[1].valid = ~0u; /* stale bits only fail to match */
-
-	uint32_t n = 0, g = 0, have = 0;
-	uint32_t t = now();
-	g_next = (t + STRIDE - 1) / STRIDE;
-	CAP_CTRL = 0x301;
-	for (uint32_t seg = 0; seg < cfg.segments; seg++) {
-		if (have) {
-			uint32_t d = now();
-			demod(buf, n, g, t);
-			d = now() - d;
-			if (d > stats.max_decode)
-				stats.max_decode = d;
-		}
-		while (now() - t < cfg.seg_cycles)
-			;
-		have = now() - t < CAP_WORDS - CAP_STOP_CYCLES - 256;
-		if (!have)
-			stats.overruns++;
-		stop();
-		uint32_t end = CAP_STATUS & 0xffffu;
-		CAP_CTRL = 0;
-		uint32_t i0 = (cfg.phase + STRIDE - t % STRIDE) % STRIDE;
-		n = have ? copy(i0, end) : 0;
-		g = (t + i0) / STRIDE;
-		t = now();
-		CAP_CTRL = 0x301;
-		stats.segments++;
-		stats.samples += n;
-	}
-	if (have)
-		demod(buf, n, g, now());
-	stop();
-	CAP_CTRL = 0;
-	CAP_CLK = 0;
-	CAP_NODE = 0x00010199;
-	CAP_MODE = mode;
-	SYST_CSR = 0;
-}
-
-static void put32(uint8_t *p, uint32_t v)
-{
-	p[0] = (uint8_t)v;
-	p[1] = (uint8_t)(v >> 8);
-	p[2] = (uint8_t)(v >> 16);
-	p[3] = (uint8_t)(v >> 24);
-}
-
-void thread_cmd(const struct rftest_req *req, uint8_t *reply)
-{
-	uint32_t n = req->argc > 1 ? req->argv[1] : 0;
-	switch (n) {
-	case 0:
-		put32(reply, 0x31524854); /* "THR1" */
-		put32(reply + 4, (uint32_t)&cfg);
-		put32(reply + 8, (uint32_t)&stats);
-		put32(reply + 12, (uint32_t)frames);
-		break;
-	case 1:
-		rx_run();
-		put32(reply, stats.frames);
-		put32(reply + 4, stats.crc_ok);
-		put32(reply + 8, stats.preambles);
-		put32(reply + 12, stats.overruns);
-		break;
-	}
 }

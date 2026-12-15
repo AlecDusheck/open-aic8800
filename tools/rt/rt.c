@@ -19,3 +19,8 @@ void *memcpy(void *d, const void *s, size_t n)
 		*p++ = *q++;
 	return d;
 }
+
+/* The ARM EABI names for the same copy (memset's EABI form takes its arguments in another order). */
+void __aeabi_memcpy(void *d, const void *s, size_t n) __attribute__((alias("memcpy")));
+void __aeabi_memcpy4(void *d, const void *s, size_t n) __attribute__((alias("memcpy")));
+void __aeabi_memcpy8(void *d, const void *s, size_t n) __attribute__((alias("memcpy")));
